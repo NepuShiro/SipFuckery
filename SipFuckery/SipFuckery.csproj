@@ -86,6 +86,13 @@
         <ItemGroup>
             <PluginFiles Include="$(TargetPath)"/>
             <PluginFiles Include="$(TargetDir)$(TargetName).pdb" Condition="Exists('$(TargetDir)$(TargetName).pdb')"/>
+
+            <PluginFiles Include="$(TargetDir)SIPSorcery.dll" Condition="Exists('$(TargetDir)SIPSorcery.dll')"/>
+            <PluginFiles Include="$(TargetDir)SIPSorceryMedia.Abstractions.dll" Condition="Exists('$(TargetDir)SIPSorceryMedia.Abstractions.dll')"/>
+            <PluginFiles Include="$(TargetDir)websocket-sharp.dll" Condition="Exists('$(TargetDir)websocket-sharp.dll')"/>
+            <PluginFiles Include="$(TargetDir)DnsClient.dll" Condition="Exists('$(TargetDir)DnsClient.dll')"/>
+            <PluginFiles Include="$(TargetDir)Concentus.dll" Condition="Exists('$(TargetDir)Concentus.dll')"/>
+            <PluginFiles Include="$(TargetDir)BouncyCastle.Cryptography.dll" Condition="Exists('$(TargetDir)BouncyCastle.Cryptography.dll')"/>
         </ItemGroup>
 
         <Copy SourceFiles="@(PluginFiles)" DestinationFolder="$(PluginTargetDir)" Condition="'$(CopyToPlugins)' == 'true'"/>
