@@ -8,7 +8,7 @@ using AudioOutput = FrooxEngine.AudioOutput;
 
 namespace SipFuckery;
 
-public class SipPhoneWizard
+public class SipPhoneWizard : IDisposable
 {
     public readonly Slot Slot;
     public Softphone Phone;
@@ -83,10 +83,22 @@ public class SipPhoneWizard
     }
 
     public AudioOutput ResoAudioOutput;
+    public AudioOutput ResoAudioOutputRing;
+    public AudioOutput ResoAudioOutputDial;
     public AudioOutput ResoAudioOutputDtmf;
+    public AudioOutput ResoAudioOutputDtmf2;
 
     public OpusStream<MonoSample> ResoStream;
-    public OpusStream<MonoSample> ResoStreamDtmf;
+
+    public AudioClipPlayer Ring;
+    public AudioClipPlayer Dial;
+    public AudioClipPlayer Player;
+    public AudioClipPlayer Player2;
+
+    public StaticAudioClip RingClip;
+    public StaticAudioClip DialClip;
+    public SineWaveClip SineWaveClip;
+    public SineWaveClip SineWaveClip2;
 
     public bool IsDisposed;
 
@@ -99,14 +111,14 @@ public class SipPhoneWizard
         slot.PositionInFrontOfUser(float3.Backward);
         slot.DestroyWhenUserLeaves(slot.LocalUser);
 
-        slot.OnPrepareDestroy += _ => Cleanup();
+        slot.OnPrepareDestroy += _ => Dispose();
 
         Phone = new Softphone(this);
-
         Phone.CallStateChanged += OnCallStateChanged;
-        Phone.IncomingCall += OnIncomingCall;
-
+        
         SetupAudio(slot);
+
+        Plugin.Ringtone.SettingChanged += (_, _) => RingClip?.RunSynchronously(() => RingClip.URL.Value = Plugin.Ringtone.Value);
 
         StartUpdate();
     }
@@ -116,6 +128,8 @@ public class SipPhoneWizard
         Slot outp = slot.AddSlot("Audio Output");
         Slot inp = slot.AddSlot("Audio Input");
         Slot dtmf = outp.AddSlot("DTMF");
+        Slot ring = outp.AddSlot("Ring");
+        Slot dial = outp.AddSlot("Dial");
 
         outp.GlobalScale = float3.One;
         inp.GlobalScale = float3.One;
@@ -135,7 +149,28 @@ public class SipPhoneWizard
         ResoAudioOutputDtmf.DopplerLevel.Value = 0f;
         ResoAudioOutputDtmf.MinDistance.Value = 1f;
         ResoAudioOutputDtmf.MaxDistance.Value = 2f;
-        ResoAudioOutputDtmf.AudioTypeGroup.Value = AudioTypeGroup.Voice;
+        ResoAudioOutputDtmf.AudioTypeGroup.Value = AudioTypeGroup.SoundEffect;
+
+        ResoAudioOutputDtmf2 = dtmf.AttachComponent<AudioOutput>();
+        ResoAudioOutputDtmf2.Volume.Value = 1f;
+        ResoAudioOutputDtmf2.DopplerLevel.Value = 0f;
+        ResoAudioOutputDtmf2.MinDistance.Value = 1f;
+        ResoAudioOutputDtmf2.MaxDistance.Value = 2f;
+        ResoAudioOutputDtmf2.AudioTypeGroup.Value = AudioTypeGroup.SoundEffect;
+        
+        ResoAudioOutputRing = ring.AttachComponent<AudioOutput>();
+        ResoAudioOutputRing.Volume.Value = 1f;
+        ResoAudioOutputRing.DopplerLevel.Value = 0f;
+        ResoAudioOutputRing.MinDistance.Value = 1f;
+        ResoAudioOutputRing.MaxDistance.Value = 2f;
+        ResoAudioOutputRing.AudioTypeGroup.Value = AudioTypeGroup.SoundEffect;
+        
+        ResoAudioOutputDial = dial.AttachComponent<AudioOutput>();
+        ResoAudioOutputDial.Volume.Value = 1f;
+        ResoAudioOutputDial.DopplerLevel.Value = 0f;
+        ResoAudioOutputDial.MinDistance.Value = 1f;
+        ResoAudioOutputDial.MaxDistance.Value = 2f;
+        ResoAudioOutputDial.AudioTypeGroup.Value = AudioTypeGroup.SoundEffect;
 
         const string streamName = "SIP-Instance-Audio";
         ResoStream = CommonAvatarBuilder.GetStreamOrAdd<OpusStream<MonoSample>>(ResoAudioOutput.LocalUser, streamName, out bool _);
@@ -143,15 +178,46 @@ public class SipPhoneWizard
         ResoAudioOutput.Source.Target = ResoStream;
         ResoAudioOutput.ExcludedListeners.Add(ResoAudioListener);
 
-        const string streamNameDtmf = "SIP-Instance-Audio-DTMF";
-        ResoStreamDtmf = CommonAvatarBuilder.GetStreamOrAdd<OpusStream<MonoSample>>(ResoAudioOutput.LocalUser, streamNameDtmf, out bool _);
+        Player = dtmf.AttachComponent<AudioClipPlayer>();
+        Player2 = dtmf.AttachComponent<AudioClipPlayer>();
+        Ring = ring.AttachComponent<AudioClipPlayer>();
+        Dial = dial.AttachComponent<AudioClipPlayer>();
 
-        ResoAudioOutputDtmf.Source.Target = ResoStreamDtmf;
+        Player.Loop = true;
+        Player2.Loop = true;
+        Ring.Loop = true;
+        Dial.Loop = true;
+
+        SineWaveClip = dtmf.AttachComponent<SineWaveClip>();
+        SineWaveClip2 = dtmf.AttachComponent<SineWaveClip>();
+
+        Player.Clip.Target = SineWaveClip;
+        Player2.Clip.Target = SineWaveClip2;
+
+        RingClip =  ring.AttachComponent<StaticAudioClip>();
+        RingClip.URL.Value = Plugin.Ringtone.Value;
+        Ring.Clip.Target = RingClip;
+        
+        DialClip =  dial.AttachComponent<StaticAudioClip>();
+        DialClip.URL.Value = new Uri("resdb:///fbc4e3059e24d1059fa803f4aa2acf08925d85557dfa660885c407b0cc36f452.ogg");
+        Dial.Clip.Target = DialClip;
+
+        ResoAudioOutputDtmf.Source.Target = Player;
+        ResoAudioOutputDtmf2.Source.Target = Player2;
+        ResoAudioOutputRing.Source.Target = Ring;
+        ResoAudioOutputDial.Source.Target = Dial;
+
         ResoAudioOutputDtmf.ExcludedListeners.Add(ResoAudioListener);
+        ResoAudioOutputDtmf2.ExcludedListeners.Add(ResoAudioListener);
+        ResoAudioOutputRing.ExcludedListeners.Add(ResoAudioListener);
+        ResoAudioOutputDial.ExcludedListeners.Add(ResoAudioListener);
 
-        ResoAudioOutput.Volume.OverrideForUser(ResoAudioOutput.LocalUser, 0.1f);
+        ResoAudioOutput.Volume.OverrideForUser(ResoAudioOutput.LocalUser, 0.5f);
         _volumeSlider.Value.DriveFrom(ResoAudioOutput.Volume).WriteBack.Value = true;
         ResoAudioOutputDtmf.Volume.DriveFrom(_volumeSlider.Value).WriteBack.Value = true;
+        ResoAudioOutputDtmf2.Volume.DriveFrom(_volumeSlider.Value).WriteBack.Value = true;
+        ResoAudioOutputRing.Volume.DriveFrom(_volumeSlider.Value).WriteBack.Value = true;
+        ResoAudioOutputDial.Volume.DriveFrom(_volumeSlider.Value).WriteBack.Value = true;
 
         ValueTextFormatDriver<float> format = _volumeText.Slot.AttachComponent<ValueTextFormatDriver<float>>();
         format.Source.Target = _volumeSlider.Value;
@@ -162,11 +228,6 @@ public class SipPhoneWizard
         format2.Source.Target = _gateSlider.Value;
         format2.Format.Value = "{0}";
         format2.Text.Target = _gateText.Content;
-    }
-
-    private void OnIncomingCall(object sender, EventArgs e)
-    {
-        UpdateStatus("Incoming Call", colorX.Green);
     }
 
     private void OnCallStateChanged(object sender, CallStateChangedArgs e)
@@ -203,23 +264,6 @@ public class SipPhoneWizard
         }
 
         UpdateButtonStates();
-    }
-
-    private void Cleanup()
-    {
-        if (ResoStream != null && !ResoStream.IsRemoved)
-        {
-            ResoStream.Destroy();
-            ResoStream = null;
-        }
-
-        if (Phone != null)
-        {
-            Phone.Kill();
-            Phone = null;
-        }
-
-        IsDisposed = true;
     }
 
     private void SetupUi(Slot slot)
@@ -349,7 +393,7 @@ public class SipPhoneWizard
         }
 
         Button button = ui.Button(buttonText);
-        button.SyncButtonPressed(_ =>
+        button.SyncButtonPressed(b =>
         {
             if (Phone.CurrentCallState == CallState.InCall || Phone.CurrentCallState == CallState.LocalHeld)
             {
@@ -367,18 +411,10 @@ public class SipPhoneWizard
                 _dialNumberField?.TargetString += digit;
             }
 
-            PlayDtmfLocally(digit);
+            PlayDtmfLocally(b, digit);
         });
 
         button.BaseColor.Value = new colorX(0.15f, 0.15f, 0.25f);
-    }
-
-    private CircularBufferWriteState<MonoSample> _writeState;
-    internal void PlayDtmfLocally(char ch)
-    {
-        short[] tone = Generate(ch, ResoStreamDtmf.EncodedSampleRate);
-
-        ResoStreamDtmf.Write(tone.ToFloat().AsMonoBuffer(), ref _writeState);
     }
 
     private static readonly Dictionary<char, (int f1, int f2)> Map = new Dictionary<char, (int, int)>
@@ -397,33 +433,74 @@ public class SipPhoneWizard
         ['#'] = (941, 1477)
     };
 
-    private static short[] Generate(char digit, int sampleRate = 8000, int durationMs = 100, double amplitude = 0.5)
+    internal void PlayDtmfLocally(Button btn, char ch)
     {
-        if (!Map.TryGetValue(digit, out (int f1, int f2) value))
+        if (!Map.TryGetValue(ch, out (int f1, int f2) value))
         {
-            return Array.Empty<short>();
+            return;
         }
 
-        (int f1, int f2) = value;
-
-        int samples = sampleRate * durationMs / 1000;
-        short[] buffer = new short[samples];
-
-        const double twoPi = 2.0 * Math.PI;
-
-        for (int i = 0; i < samples; i++)
+        Player.RunSynchronously(() =>
         {
-            double t = (double)i / sampleRate;
+            (int f1, int f2) = value;
 
-            double sample = Math.Sin(twoPi * f1 * t) + Math.Sin(twoPi * f2 * t);
+            SineWaveClip.Frequency.Value = f1;
+            SineWaveClip2.Frequency.Value = f2;
 
-            sample *= amplitude * 0.5;
+            SineWaveClip.Amplitude.Value = 0.5f;
+            SineWaveClip2.Amplitude.Value = 0.5f;
 
-            buffer[i] = (short)(sample * short.MaxValue);
-        }
+            Player.RunInUpdates(1, () =>
+            {
+                Player.Play();
+                Player2.Play();
 
-        return buffer;
+                Player.StartTask(async () =>
+                {
+                    await Task.Delay(100);
+
+                    if (btn != null)
+                    {
+                        while (btn.IsPressed)
+                        {
+                            await default(NextUpdate);
+                        }
+                    }
+
+                    Player.Stop();
+                    Player2.Stop();
+                });
+            });
+        });
     }
+
+    // private static short[] Generate(char digit, int sampleRate = 8000, int durationMs = 100, double amplitude = 0.5)
+    // {
+    //     if (!Map.TryGetValue(digit, out (int f1, int f2) value))
+    //     {
+    //         return Array.Empty<short>();
+    //     }
+    //
+    //     (int f1, int f2) = value;
+    //
+    //     int samples = sampleRate * durationMs / 1000;
+    //     short[] buffer = new short[samples];
+    //
+    //     const double twoPi = 2.0 * Math.PI;
+    //
+    //     for (int i = 0; i < samples; i++)
+    //     {
+    //         double t = (double)i / sampleRate;
+    //
+    //         double sample = Math.Sin(twoPi * f1 * t) + Math.Sin(twoPi * f2 * t);
+    //
+    //         sample *= amplitude * 0.5;
+    //
+    //         buffer[i] = (short)(sample * short.MaxValue);
+    //     }
+    //
+    //     return buffer;
+    // }
 
     private void SetupCallControlUi(UIBuilder ui)
     {
@@ -593,7 +670,7 @@ public class SipPhoneWizard
 
         bool canDial = state == CallState.Idle;
         bool canAnswer = state == CallState.Ringing;
-        bool canHangup = state == CallState.InCall || state == CallState.LocalHeld;
+        bool canHangup = state == CallState.InCall || state == CallState.LocalHeld || state == CallState.RemoteHeld || state == CallState.Ringing || state == CallState.Dialing;
 
         if (_dialButton != null && _dialButton.Enabled != canDial)
             _dialButton.RunSynchronously(() => _dialButton.Enabled = canDial);
@@ -603,5 +680,22 @@ public class SipPhoneWizard
 
         if (_hangupButton != null && _hangupButton.Enabled != canHangup)
             _hangupButton.RunSynchronously(() => _hangupButton.Enabled = canHangup);
+    }
+    
+    public void Dispose()
+    {
+        if (ResoStream != null && !ResoStream.IsRemoved)
+        {
+            ResoStream.Destroy();
+            ResoStream = null;
+        }
+
+        if (Phone != null)
+        {
+            Phone.Kill();
+            Phone = null;
+        }
+
+        IsDisposed = true;
     }
 }

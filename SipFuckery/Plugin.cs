@@ -22,6 +22,7 @@ public class Plugin : BasePlugin
     internal static ConfigEntry<int> Port;
 
     internal static ConfigEntry<bool> GenerateConfig;
+    internal static ConfigEntry<Uri> Ringtone;
 
     public override void Load()
     {
@@ -33,6 +34,7 @@ public class Plugin : BasePlugin
         Port = Config.Bind("General", "Port", 5060, "SIP server port.");
 
         GenerateConfig = Config.Bind("General", "Show Server Config UI", true, "Show Server Config UI");
+        Ringtone = Config.Bind("General", "Ringtone", new Uri("resdb:///d372dd5aa0880066e4c7fcb4801298f403fc0e595ef8836c85b1214c53d07ba5.ogg"), "The Ringtone to use");
 
         Config.Bind("General", "Spawn SIPPhone", default(dummy), new ConfigDescription("Spawns the SIPPhone", null, SpawnPhoneWorld));
 
@@ -52,5 +54,4 @@ public class Plugin : BasePlugin
             Port = Port.Value
         };
     }
-
 }

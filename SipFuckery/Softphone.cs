@@ -3,6 +3,7 @@ using System.Reflection;
 using FrooxEngine;
 using SipFuckery.Audio;
 using SIPSorcery.Media;
+using SIPSorcery.Net.SharpSRTP;
 using SIPSorcery.SIP;
 using SIPSorcery.SIP.App;
 using SIPSorceryMedia.Abstractions;
@@ -26,7 +27,6 @@ public class Softphone
     public bool IsIncomingCall { get; private set; }
 
     public event EventHandler<CallStateChangedArgs> CallStateChanged;
-    public event EventHandler<EventArgs> IncomingCall;
 
     public Softphone(SipPhoneWizard wizard)
     {
@@ -61,11 +61,16 @@ public class Softphone
         _transport.SIPTransportRequestReceived += SipTransportRequestReceived;
 
         UserAgent = new SIPUserAgent(_transport, null);
-        UserAgent.OnIncomingCall += OnIncomingCall;
+        // UserAgent.OnIncomingCall += OnIncomingCall;
+
         UserAgent.OnCallHungup += OnCallHungup;
         UserAgent.OnDtmfTone += OnDtmfTone;
+
         UserAgent.RemotePutOnHold += RemotePutOnHold;
         UserAgent.RemoteTookOffHold += RemoteTookOffHold;
+
+        UserAgent.ServerCallRingTimeout += IncomingTimeout;
+        UserAgent.ServerCallCancelled += IncomingCancel;
 
         wizard.Slot.RunInUpdates(1, TryRegister);
 
@@ -149,13 +154,34 @@ public class Softphone
     private void SetState(CallState state, string reason)
     {
         if (CurrentCallState == state)
-        {
             return;
-        }
 
         CurrentCallState = state;
 
-        Plugin.Log.LogInfo($"Call state changed -> {CurrentCallState} ({reason})");
+        bool shouldRing = state == CallState.Ringing;
+        bool shouldDial = state == CallState.Dialing;
+        _wizard.Slot.RunSynchronously(() =>
+        {
+            if (shouldRing)
+            {
+                _wizard.Ring.Play();
+            }
+            else
+            {
+                if (_wizard.Ring.IsPlaying) _wizard.Ring.Stop();
+            }
+
+            if (shouldDial)
+            {
+                _wizard.Dial.Play();
+            }
+            else
+            {
+                if (_wizard.Dial.IsPlaying) _wizard.Dial.Stop();
+            }
+        });
+
+        Plugin.Log.LogInfo($"Call state changed -> {state} ({reason})");
 
         CallStateChanged?.Invoke(this, new CallStateChangedArgs
         {
@@ -164,12 +190,12 @@ public class Softphone
         });
     }
 
-    private void OnIncomingCall(SIPUserAgent ua, SIPRequest req)
-    {
-        if (req.URI.Scheme != SIPSchemesEnum.sip) return;
-
-        OnIncomingCall(req);
-    }
+    // private void OnIncomingCall(SIPUserAgent ua, SIPRequest req)
+    // {
+    //     if (req.URI.Scheme != SIPSchemesEnum.sip) return;
+    //
+    //     OnIncomingCall(req);
+    // }
 
     private bool OnIncomingCall(SIPRequest request)
     {
@@ -183,8 +209,45 @@ public class Softphone
 
         SetState(CallState.Ringing, "Incoming call");
 
-        IncomingCall?.Invoke(this, EventArgs.Empty);
+        _wizard.Slot.RunSynchronously(() => _wizard.Ring.Play());
+
+        _wizard.Slot.StartTask(async () =>
+        {
+            DateTime start = DateTime.Now;
+            while (IsIncomingCall)
+            {
+                await Task.Delay(100);
+
+                if ((DateTime.Now - start).TotalSeconds >= 30)
+                {
+                    Hangup();
+                    break;
+                }
+            }
+        });
         return true;
+    }
+
+    public void IncomingTimeout(ISIPServerUserAgent uas)
+    {
+        if (CurrentCallState == CallState.Idle) return;
+
+        Plugin.Log.LogInfo($"Missed Call: {uas.CallRequest.URI}");
+
+        CleanupCall();
+
+        SetState(CallState.Idle, "Incoming Timeout");
+    }
+
+    public void IncomingCancel(ISIPServerUserAgent uas, SIPRequest cancelRequest)
+    {
+        if (CurrentCallState == CallState.Idle) return;
+
+        Plugin.Log.LogInfo($"Missed Call: {uas.CallRequest.URI}");
+
+        CleanupCall();
+
+        SetState(CallState.Idle, "Incoming Canceled");
     }
 
     private void OnCallHungup(SIPDialogue dialogue)
@@ -207,7 +270,7 @@ public class Softphone
 
         _wizard.Muted = true;
 
-        _wizard.PlayDtmfLocally(dtmf);
+        _wizard.PlayDtmfLocally(null, dtmf);
 
         Task.Run(async () =>
         {
@@ -365,8 +428,9 @@ public class Softphone
     {
         IsIncomingCall = false;
 
-        VoIPMediaSession mediaSession = CurrentMediaSession;
+        _incomingCallAgent = null;
 
+        VoIPMediaSession mediaSession = CurrentMediaSession;
         CurrentMediaSession = null;
 
         mediaSession?.Dispose();
@@ -380,7 +444,7 @@ public class Softphone
         _registrationUserAgent = null;
 
         _transport.SIPTransportRequestReceived -= SipTransportRequestReceived;
-        UserAgent.OnIncomingCall -= OnIncomingCall;
+        // UserAgent.OnIncomingCall -= OnIncomingCall;
         UserAgent.OnCallHungup -= OnCallHungup;
         UserAgent.OnDtmfTone -= OnDtmfTone;
 
